@@ -1,7 +1,7 @@
 'use strict';
 const root=new URL('.',document.currentScript.src), $=id=>document.getElementById(id);
 const {mode,school,detail}=document.body.dataset;
-const load=async name=>{const r=await fetch(new URL(name+'.json',root));if(!r.ok)throw Error(name);return r.json()};
+const load=async name=>{const r=await fetch(new URL(name+'.json?v=101',root));if(!r.ok)throw Error(name);return r.json()};
 const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
 const zip=t=>t.code?'〒'+t.code.slice(0,3)+'-'+t.code.slice(3):'';
 const describe=t=>t.name+'（'+t.reading+(t.ch?'・'+t.ch+'ちょうめ':'')+'） '+zip(t)+' ・ '+t.school+'地区';
@@ -23,9 +23,9 @@ async function init(){
  let order=[],i,missed,score,locked,wrong;
  for(const t of towns){
   t.layer=L.geoJSON(t.geometry,{style:base(t)}).addTo(map);
-  t.layer.on('click',()=>{
+  t.layer.on('click',e=>{
    if(mode==='select')return location.assign($('list').querySelector('[data-key="'+t.name+'"]').href);
-   if(quiz){if(place)answer(t);return}
+   if(quiz){if(place)answer(t,null,e.latlng);return}
    select(t,false)
   });
   bounds.extend(t.layer.getBounds());
@@ -35,11 +35,25 @@ async function init(){
  $('south').hidden=false;
  $('south').onclick=()=>map.zoomIn(1);
  function select(t,zoom){
-  reset();paint(t,'#f4bc55');$('hint').textContent=describe(t);
+  reset();paint(t,'#f4bc55');$('hint').textContent=describe(t)+(t.estimate?'（境界は参考）':'');
   if(zoom)map.fitBounds(t.layer.getBounds(),{padding:[25,25],maxZoom:16,animate:false})
  }
  if(!quiz&&mode!=='select'){
   for(const t of towns.slice().sort((a,b)=>a.reading.localeCompare(b.reading,'ja')||(a.ch||0)-(b.ch||0)))button($('list'),t.name,()=>{select(t,true);$('panel').scrollIntoView({block:'start'})})
+ }
+ if(mode==='directory'){
+  const ref=towns.find(t=>t.name==='食満4丁目');
+  if(ref){
+   const pin=L.circleMarker(ref.center,{radius:5,color:'#fff',weight:2,fillColor:'#8a2e54',fillOpacity:1,interactive:false});
+   function showPoint(){
+    if(map.getZoom()>=15)pin.addTo(map).bringToFront();else pin.remove()
+   }
+   map.on('zoomend',showPoint);showPoint();
+   button($('reference'),'食満4丁目の街区代表点を見る',()=>{
+    select(ref,true);map.setView(ref.center,17,{animate:false});
+    $('hint').textContent='● は食満4丁目1番の街区代表点です。色の付いた範囲は2015年の町字界を基にしています。'
+   })
+  }
  }
  if(mode==='transport'){
   const data=await load('transport');
@@ -88,6 +102,7 @@ async function init(){
   $('fill').style.width=(100*i/order.length)+'%';
   $('question').textContent=({place:t.name+'はどこ？',school:t.name+'地区はどこ？',name:'光っている町は？',kana:t.reading+' はどこ？',reading:t.name+'の読みは？',postal:t.name+'の郵便番号は？',code:t.code?zip(t)+' はどこ？':''})[mode];
   $('hint').textContent=place?'地図をタップして回答してください。':'4つの候補から選んでください。';
+  if(t.estimate)$('hint').textContent+=' ※ 境界は参考です。';
   $('choices').replaceChildren();
   if(place)return;
   if(map.latLngToLayerPoint(t.layer.getBounds().getNorthEast()).distanceTo(map.latLngToLayerPoint(t.layer.getBounds().getSouthWest()))<19)map.fitBounds(t.layer.getBounds(),{maxZoom:15,animate:false});
@@ -98,10 +113,22 @@ async function init(){
   if(others.length<3)others.push(...all.filter(x=>!towns.includes(x)).sort((a,b)=>distance(a)-distance(b)).slice(0,3-others.length));
   for(const x of shuffle([t,...others.slice(0,3)]))button($('choices'),label(x),b=>answer(x,b));
  }
- function answer(t,b){
+ function nearEdge(t,point){
+  if(!point||!t.estimate)return false;
+  const limit=t.parent==='食満'?40:28;
+  const pt=map.latLngToLayerPoint(point);
+  return t.layer.getLayers().some(part=>{
+   const q=part.closestLayerPoint(pt);
+   return q && map.distance(point,map.layerPointToLatLng(q))<=limit
+  });
+ }
+ function answer(t,b,point){
   if(locked)return; if($('lengths'))showLength(false);
   const target=order[i];
   if(t!==target){
+   if(place&&(nearEdge(t,point)||nearEdge(target,point))){
+    $('hint').textContent='補った境界の近くです。減点なしでもう一度、区域の内側を選んでください。';return
+   }
    wrong++;if($('lengths'))showLength(false);missed.add(target);score=Math.max(0,score-1);$('score').textContent=score+' 点';
    if(b){b.disabled=true;b.classList.add('bad')}else paint(t,'#de8a75');
    $('hint').textContent=(place?'そこは'+t.name+(districts?'地区':'')+'です。':'惜しい！')+' もう一度。';return
